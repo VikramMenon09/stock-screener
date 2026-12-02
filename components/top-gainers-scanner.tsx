@@ -31,6 +31,7 @@ function ScoreBar({ score }: { score: number }) {
 export function TopGainersScanner({ onSelectStock, variant = 'rail' }: TopGainersScannerProps) {
   const [gainers, setGainers] = useState<TopGainer[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [simulated, setSimulated] = useState(false)
   const [hasError, setHasError] = useState(false)
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
 
@@ -41,6 +42,7 @@ export function TopGainersScanner({ onSelectStock, variant = 'rail' }: TopGainer
       const response = await fetch('/api/top-gainers')
       if (!response.ok) throw new Error('Request failed')
       const data = await response.json()
+      setSimulated(data.simulated === true)
       setGainers(data.gainers || [])
       setLastUpdated(new Date())
     } catch (error) {
@@ -79,7 +81,7 @@ export function TopGainersScanner({ onSelectStock, variant = 'rail' }: TopGainer
           Short candidates
         </h2>
         <p className="mt-0.5 text-[12px] text-muted-foreground">
-          {isTable ? "Today's top gainers, ranked by short score" : 'Top gainers by short score'}
+          {simulated && !hasError ? 'Simulated market data' : isTable ? "Today's top gainers, ranked by short score" : 'Top gainers by short score'}
         </p>
       </div>
       <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
