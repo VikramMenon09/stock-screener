@@ -45,16 +45,22 @@ export async function GET(request: NextRequest) {
   const symbol = rawSymbol
 
   try {
-    // Track whether we fell back to mock data for any fetch
-    let isMockData = !FMP_API_KEY && !ALPHA_VANTAGE_API_KEY
-
-    // Fetch all data in parallel
-    const [quoteData, priceHistory, technicalData, fundamentalData] = await Promise.all([
-      fetchQuote(symbol).catch((e) => { isMockData = true; throw e }),
+    const [quote, history, indicators, fundamentals] = await Promise.all([
+      fetchQuote(symbol),
       fetchPriceHistory(symbol),
       fetchTechnicals(symbol),
       fetchFundamentals(symbol),
     ])
+    const sma50 = movingAverage(history, 50)
+    const sma200 = movingAverage(history, 200)
+    const quoteData = quote ?? generateMockQuote(symbol)
+    const priceHistory = history ?? generateMockPriceHistory(symbol)
+    const technicalData = indicators && sma50 !== null && sma200 !== null
+      ? { ...indicators, sma50, sma200 }
+      : generateMockTechnicals(symbol)
+    const fundamentalData = fundamentals ?? generateMockFundamentals(symbol)
+    const isMockData = !quote || !history || !fundamentals || !indicators ||
+      sma50 === null || sma200 === null
 
     // Run analysis engine
     const analysis = analyzeStock(
@@ -92,7 +98,14 @@ export async function GET(request: NextRequest) {
   }
 }
 
-async function fetchQuote(symbol: string): Promise<StockQuote> {
+function movingAverage(history: PriceData[] | null, days: number): number | null {
+  if (!history || history.length < days) return null
+  const closes = history.slice(-days).map(day => day.close)
+  if (!closes.every(close => Number.isFinite(close) && close > 0)) return null
+  return closes.reduce((sum, close) => sum + close, 0) / days
+}
+
+async function fetchQuote(symbol: string): Promise<StockQuote | null> {
   if (FMP_API_KEY) {
     try {
       const [quoteRes, profileRes] = await Promise.all([
@@ -104,7 +117,11 @@ async function fetchQuote(symbol: string): Promise<StockQuote> {
         const [quoteData] = await quoteRes.json()
         const [profileData] = await profileRes.json()
 
-        if (quoteData) {
+        if (quoteData && [
+          quoteData.price, quoteData.change, quoteData.changesPercentage, quoteData.volume,
+          quoteData.yearHigh, quoteData.yearLow, quoteData.open, quoteData.previousClose,
+          quoteData.dayHigh, quoteData.dayLow,
+        ].every(Number.isFinite)) {
           return {
             symbol: quoteData.symbol,
             name: profileData?.companyName || quoteData.name || symbol,
@@ -130,20 +147,19 @@ async function fetchQuote(symbol: string): Promise<StockQuote> {
     }
   }
 
-  // Return mock quote
-  return generateMockQuote(symbol)
+  return null
 }
 
-async function fetchPriceHistory(symbol: string): Promise<PriceData[]> {
+async function fetchPriceHistory(symbol: string): Promise<PriceData[] | null> {
   if (FMP_API_KEY) {
     try {
       const response = await fetch(
-        `https://financialmodelingprep.com/api/v3/historical-price-full/${symbol}?timeseries=180&apikey=${FMP_API_KEY}`
+        `https://financialmodelingprep.com/api/v3/historical-price-full/${symbol}?timeseries=200&apikey=${FMP_API_KEY}`
       )
 
       if (response.ok) {
         const data = await response.json()
-        if (data.historical) {
+        if (Array.isArray(data.historical) && data.historical.length) {
           return data.historical
             .map((item: {
               date: string
@@ -168,11 +184,10 @@ async function fetchPriceHistory(symbol: string): Promise<PriceData[]> {
     }
   }
 
-  // Return mock price history
-  return generateMockPriceHistory(symbol)
+  return null
 }
 
-async function fetchTechnicals(symbol: string): Promise<TechnicalIndicators> {
+async function fetchTechnicals(symbol: string): Promise<Omit<TechnicalIndicators, 'sma50' | 'sma200'> | null> {
   if (ALPHA_VANTAGE_API_KEY) {
     try {
       const [rsiRes, smaRes, macdRes, bbRes] = await Promise.all([
@@ -194,38 +209,31 @@ async function fetchTechnicals(symbol: string): Promise<TechnicalIndicators> {
       const bbValues = bbData['Technical Analysis: BBANDS']
 
       if (rsiValues && smaValues && macdValues && bbValues) {
-        const latestRsiDate = Object.keys(rsiValues)[0]
-        const latestSmaDate = Object.keys(smaValues)[0]
-        const latestMacdDate = Object.keys(macdValues)[0]
-        const latestBbDate = Object.keys(bbValues)[0]
-
-        // For SMA50 and SMA200, we'd need additional calls
-        // Using approximations for demo
-        const sma20 = parseFloat(smaValues[latestSmaDate]?.SMA || '0')
-
-        return {
-          rsi14: parseFloat(rsiValues[latestRsiDate]?.RSI || '50'),
-          sma20,
-          sma50: sma20 * 0.98, // Approximation
-          sma200: sma20 * 0.95, // Approximation
-          macd: parseFloat(macdValues[latestMacdDate]?.MACD || '0'),
-          macdSignal: parseFloat(macdValues[latestMacdDate]?.MACD_Signal || '0'),
-          macdHistogram: parseFloat(macdValues[latestMacdDate]?.MACD_Hist || '0'),
-          bollingerUpper: parseFloat(bbValues[latestBbDate]?.['Real Upper Band'] || '0'),
-          bollingerMiddle: parseFloat(bbValues[latestBbDate]?.['Real Middle Band'] || '0'),
-          bollingerLower: parseFloat(bbValues[latestBbDate]?.['Real Lower Band'] || '0'),
+        const rsi = rsiValues[Object.keys(rsiValues)[0]]
+        const sma = smaValues[Object.keys(smaValues)[0]]
+        const macd = macdValues[Object.keys(macdValues)[0]]
+        const bands = bbValues[Object.keys(bbValues)[0]]
+        const indicators = {
+          rsi14: parseFloat(rsi?.RSI),
+          sma20: parseFloat(sma?.SMA),
+          macd: parseFloat(macd?.MACD),
+          macdSignal: parseFloat(macd?.MACD_Signal),
+          macdHistogram: parseFloat(macd?.MACD_Hist),
+          bollingerUpper: parseFloat(bands?.['Real Upper Band']),
+          bollingerMiddle: parseFloat(bands?.['Real Middle Band']),
+          bollingerLower: parseFloat(bands?.['Real Lower Band']),
         }
+        if (Object.values(indicators).every(Number.isFinite)) return indicators
       }
     } catch (e) {
       console.error('Alpha Vantage technicals error:', e)
     }
   }
 
-  // Calculate technicals from price history if available, or return mock
-  return generateMockTechnicals(symbol)
+  return null
 }
 
-async function fetchFundamentals(symbol: string): Promise<FundamentalMetrics> {
+async function fetchFundamentals(symbol: string): Promise<FundamentalMetrics | null> {
   if (FMP_API_KEY) {
     try {
       const [ratiosRes, growthRes, metricsRes] = await Promise.all([
@@ -263,8 +271,7 @@ async function fetchFundamentals(symbol: string): Promise<FundamentalMetrics> {
     }
   }
 
-  // Return mock fundamentals
-  return generateMockFundamentals(symbol)
+  return null
 }
 
 // Mock data generators

@@ -761,7 +761,7 @@ export function generateRiskFlags(
     flags.push({
       type: 'data',
       label: 'Simulated Data',
-      description: 'Using mock data — set FMP_API_KEY and ALPHA_VANTAGE_API_KEY env vars for live analysis.',
+      description: 'This signal uses simulated inputs because some market data was unavailable.',
       severity: 'low',
     })
   }

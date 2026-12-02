@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
           return { ...gainer, shortScore: calculateShortScore({ ...gainer, shortScore: 0 }) }
         }).sort((a: TopGainer, b: TopGainer) => b.shortScore - a.shortScore)
 
-        return NextResponse.json({ gainers })
+        return NextResponse.json({ gainers, simulated: false })
       }
     } catch (e) {
       console.error('Top gainers API error:', e)
@@ -55,7 +55,7 @@ export async function GET(request: NextRequest) {
   }
 
   // Return mock data
-  return NextResponse.json({ gainers: getMockTopGainers() })
+  return NextResponse.json({ gainers: getMockTopGainers(), simulated: true })
 }
 
 function getMockTopGainers(): TopGainer[] {
